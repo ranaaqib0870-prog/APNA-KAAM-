@@ -109,15 +109,33 @@ export default function App() {
     const path = `${session.user.id}/${Date.now()}-${payment.file.name.replace(/[^a-zA-Z0-9.-]/g,'_')}`
     const up = await supabase.storage.from('payment-proofs').upload(path,payment.file)
     if (up.error) { setBusy(false); setMessage(up.error.message); return }
-    const {data:proof} = supabase.storage.from('payment-proofs').getPublicUrl(path)
     const p = payment.package
-    const {error} = await supabase.from('payment_requests').insert({user_id:session.user.id,package_type:p.type,package_name:p.name,amount_pkr:p.price,payment_method:payment.method,screenshot_url:proof.publicUrl})
+    // Keep the proof in the private bucket; store only its object path.
+    const {error} = await supabase.from('payment_requests').insert({user_id:session.user.id,package_type:p.type,package_name:p.name,amount_pkr:p.price,payment_method:payment.method,screenshot_url:path})
     setBusy(false)
     setMessage(error?.message || t('درخواست موصول ہوگئی۔ منظوری کے بعد پیکج فعال ہوگا۔','Payment request received. Package activates after admin approval.'))
   }
   function locate() {
     if (!navigator.geolocation) { setMessage(t('آپ کے فون میں لوکیشن دستیاب نہیں۔','Location is unavailable on this device.')); return }
-    navigator.geolocation.getCurrentPosition(pos => setMessage(t('لوکیشن حاصل ہوگئی۔ شہر اور علاقہ فلٹر میں درج کریں۔','Location received. Enter your city and area in the filters.')),() => setMessage(t('لوکیشن کی اجازت نہیں ملی۔ آپ شہر خود منتخب کر سکتے ہیں۔','Location permission denied. You can choose a city manually.')))
+    setMessage(t('آپ کی لوکیشن تلاش کی جا رہی ہے...','Finding your location...'))
+    navigator.geolocation.getCurrentPosition(async pos => {
+      try {
+        const {latitude,longitude} = pos.coords
+        const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=16&accept-language=ur`
+        const response = await fetch(url, {headers:{'Accept':'application/json'}})
+        if (!response.ok) throw new Error('Geocoding unavailable')
+        const result = await response.json()
+        const a = result.address || {}
+        const detectedCity = a.city || a.town || a.village || a.municipality || a.county || ''
+        const detectedArea = a.suburb || a.neighbourhood || a.city_district || a.quarter || ''
+        if (!detectedCity && !detectedArea) throw new Error('Area not found')
+        setCity(detectedCity || detectedArea)
+        setArea(detectedArea && detectedArea !== detectedCity ? detectedArea : '')
+        setMessage(t('آپ کا علاقہ خود منتخب ہوگیا۔ پراپرٹیز لوڈ ہو رہی ہیں۔','Your area was detected. Loading nearby listings.'))
+      } catch {
+        setMessage(t('لوکیشن ملی، مگر علاقہ معلوم نہ ہو سکا۔ شہر خود درج کریں۔','Location found, but area lookup failed. Please enter your city manually.'))
+      }
+    },() => setMessage(t('لوکیشن کی اجازت نہیں ملی۔ آپ شہر خود منتخب کر سکتے ہیں۔','Location permission denied. You can choose a city manually.')), {enableHighAccuracy:false,timeout:12000,maximumAge:300000})
   }
   return <div className="app" dir={ur?'rtl':'ltr'}>
     <header className="topbar"><a className="brand" onClick={()=>setTab('home')}><span className="brand-mark">R</span><span>RENT <b>MATCH</b><small>{t('صحیح جگہ، آسان تلاش','Find your place')}</small></span></a><div className="top-actions"><button className="lang" onClick={()=>setLang(ur?'en':'ur')}>{ur?'EN':'اردو'}</button>{session?<button className="outline small" onClick={logout}>{t('لاگ آؤٹ','Logout')}</button>:<button className="primary small" onClick={()=>setTab('account')}>{t('لاگ اِن','Login')}</button>}</div></header>
