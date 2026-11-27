@@ -17,6 +17,8 @@ export default function App() {
   const [session,setSession] = useState(null)
   const [profile,setProfile] = useState(null)
   const [listings,setListings] = useState([])
+  const [adminData,setAdminData] = useState({payments:[],listings:[],reports:[]})
+  const isAdmin = session?.user?.app_metadata?.role === 'admin'
   const [loading,setLoading] = useState(true)
   const [busy,setBusy] = useState(false)
   const [message,setMessage] = useState('')
@@ -56,6 +58,38 @@ export default function App() {
     if (error) setMessage(error.message)
     setListings(data || [])
     setLoading(false)
+  }
+  async function loadAdminData() {
+    if (!supabase || !isAdmin) return
+    const [payments,adminListings,reports] = await Promise.all([
+      supabase.from('payment_requests').select('*').order('created_at',{ascending:false}).limit(100),
+      supabase.from('listings').select('*').order('created_at',{ascending:false}).limit(100),
+      supabase.from('listing_reports').select('*').order('created_at',{ascending:false}).limit(100)
+    ])
+    if (payments.error || adminListings.error || reports.error) { setMessage(payments.error?.message || adminListings.error?.message || reports.error?.message); return }
+    const withProofs = await Promise.all((payments.data||[]).map(async p => {
+      const {data} = await supabase.storage.from('payment-proofs').createSignedUrl(p.screenshot_url,300)
+      return {...p,proofUrl:data?.signedUrl||''}
+    }))
+    setAdminData({payments:withProofs,listings:adminListings.data||[],reports:reports.data||[]})
+  }
+  useEffect(() => { if (tab === 'admin' && isAdmin) loadAdminData() },[tab,isAdmin])
+  async function reviewPayment(id,approve) {
+    const note = approve ? '' : (window.prompt('مسترد کرنے کی وجہ لکھیں') || '')
+    if (!approve && !note.trim()) return
+    setBusy(true)
+    const {error} = await supabase.rpc('admin_review_payment',{p_request_id:id,p_approve:approve,p_note:note})
+    setBusy(false)
+    setMessage(error?.message || (approve?'ادائیگی منظور، پیکج فعال ہوگیا۔':'درخواست مسترد کردی گئی۔'))
+    if (!error) loadAdminData()
+  }
+  async function moderateListing(id,status) {
+    setBusy(true); const {error} = await supabase.from('listings').update({status}).eq('id',id); setBusy(false)
+    setMessage(error?.message || 'لسٹنگ کی حالت تبدیل ہوگئی۔'); if (!error) { loadAdminData(); loadListings() }
+  }
+  async function moderateReport(id,status) {
+    setBusy(true); const {error} = await supabase.from('listing_reports').update({status}).eq('id',id); setBusy(false)
+    setMessage(error?.message || 'رپورٹ اپ ڈیٹ ہوگئی۔'); if (!error) loadAdminData()
   }
   const visible = useMemo(() => listings.filter(x => !search || [x.listing_title,x.city,x.area,x.description].join(' ').toLowerCase().includes(search.toLowerCase())),[listings,search])
   async function signIn(e) {
